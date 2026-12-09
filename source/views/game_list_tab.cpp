@@ -40,8 +40,12 @@ brls::RecyclerCell* GameData::cellForRow(brls::RecyclerFrame* recycler, brls::In
     cell->subtitle->setText(fmt::format("TitleID: {}", titleId));
 
     uint8_t* icon = utils::getIconFromTitleId(titleId);
-    if (icon != nullptr)
+    if (icon != nullptr) {
         cell->image->setImageFromMem(icon, 0x20000);
+        delete[] icon;
+    } else {
+        cell->image->clear(); // recycled cell: don't show the previous game's icon
+    }
 
     return cell;
 }
@@ -113,7 +117,10 @@ GameListTab::GameListTab()
 #ifdef BOTW_BUILD
     loading_spinner->setVisibility(brls::Visibility::GONE);
     if (!s_cacheLoaded) {
-        s_cachedGames = {{"The Legend of Zelda: Breath of the Wild", "01007EF00011E000"}};
+        s_cachedGames = {
+            {"The Legend of Zelda: Breath of the Wild", "01007EF00011E000"},
+            {"Pokémon Legends: Arceus", "01001F5010DFA000"}
+        };
         s_cacheLoaded = true;
     }
     gameData = new GameData(s_cachedGames);
@@ -174,10 +181,10 @@ GameListTab::GameListTab()
             // nsGetApplicationControlData (used by getIconFromTitleId) can return data for
             // deleted games because the Switch keeps metadata cached after uninstallation.
             // nsListApplicationRecord (used by getInstalledGames) only returns installed games.
-            auto installedGames = utils::getInstalledGames();
-            std::set<std::string> installedIds;
-            for (const auto& [name, tid] : installedGames)
-                installedIds.insert(tid);
+            // Only the record list is used here: control data can be unavailable for installed games
+            // (cartridge not inserted, archived title), which previously hid them from the list.
+            std::set<std::string> installedIds = utils::getInstalledTitleIds();
+            brls::Logger::debug("GameListTab: {} installed title(s)", installedIds.size());
 
             // Preserve API order (oldest first) while deduplicating
             std::vector<std::string> seenIds;
@@ -186,11 +193,8 @@ GameListTab::GameListTab()
                     continue;
                 if (installedIds.find(mod.id) == installedIds.end())
                     continue;
-                uint8_t* icon = utils::getIconFromTitleId(mod.id);
-                if (icon != nullptr) {
-                    seenIds.push_back(mod.id);
-                    s_cachedGames.emplace_back(mod.name, mod.id);
-                }
+                seenIds.push_back(mod.id);
+                s_cachedGames.emplace_back(mod.name, mod.id);
             }
 
             s_cacheLoaded = true;

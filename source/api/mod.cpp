@@ -185,6 +185,28 @@ void ModList::updatePage() {
         this->mods.clear();
 
 #ifdef BOTW_BUILD
+        if (game.getTid() == "01001F5010DFA000") {
+            Mod plaMod("Українська локалізація", -1, {}, "pro100luk", game);
+            plaMod.description =
+                "Фанатський переклад Pokémon Legends: Arceus українською мовою.\n\n"
+                "Файли буде встановлено у:\n"
+                "sdmc:/atmosphere/contents/01001F5010DFA000/";
+
+            File plaFile(
+                "pla-ukrainian-German.zip",
+                0,
+                "https://github.com/pro100luk/pk_arceus/releases/download/latest/pla-ukrainian-German.zip",
+                "",
+                "Українська локалізація",
+                0,
+                "-1",
+                game
+            );
+            plaMod.files.push_back(plaFile);
+            mods.push_back(plaMod);
+            return;
+        }
+
         Mod newMod("Українська локалізація", -1, {}, "спільнота короків", game);
         newMod.description =
             "Фанатський переклад The Legend of Zelda: Breath of the Wild українською мовою.\n\n"

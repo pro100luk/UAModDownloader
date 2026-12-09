@@ -13,7 +13,15 @@
 #include <sys/stat.h>
 
 #ifdef BOTW_BUILD
-static std::string readBotwGithubToken() {
+// settings.json format:
+// {
+//     "github_token": "",                      // default, used when a game has no token of its own
+//     "games": {
+//         "01007EF00011E000": { "github_token": "" },   // Breath of the Wild
+//         "01001F5010DFA000": { "github_token": "" }    // Pokemon Legends: Arceus
+//     }
+// }
+static std::string readBotwGithubToken(const std::string& tid) {
     namespace fs = std::filesystem;
     std::string dir  = "sdmc:/config/BOTWModDownloader";
     std::string path = dir + "/settings.json";
@@ -24,13 +32,28 @@ static std::string readBotwGithubToken() {
     if (!fs::exists(path, ec)) {
         std::ofstream out(path);
         if (out.is_open())
-            out << "{\n    \"github_token\": \"\"\n}\n";
+            out << "{\n"
+                   "    \"github_token\": \"\",\n"
+                   "    \"games\": {\n"
+                   "        \"01007EF00011E000\": { \"github_token\": \"\" },\n"
+                   "        \"01001F5010DFA000\": { \"github_token\": \"\" }\n"
+                   "    }\n"
+                   "}\n";
     }
     std::ifstream f(path);
     if (!f.is_open()) return "";
     try {
         nlohmann::json j;
         f >> j;
+        if (j.contains("games") && j["games"].is_object()) {
+            const auto& games = j["games"];
+            if (games.contains(tid) && games[tid].is_object()) {
+                const auto& g = games[tid];
+                if (g.contains("github_token") && g["github_token"].is_string()
+                    && !g["github_token"].get<std::string>().empty())
+                    return g["github_token"].get<std::string>();
+            }
+        }
         if (j.contains("github_token") && j["github_token"].is_string())
             return j["github_token"].get<std::string>();
     } catch (...) {}
@@ -76,8 +99,12 @@ DownloadView::DownloadView(File& file): file(file) {
     
     std::regex badChars("[:/|*]");
 #ifdef BOTW_BUILD
-    extract_text->setText(fmt::format("{} {} {} sdmc:/atmosphere/contents/01007EF00011E000/romfs/Pack/",
-        "menu/title/extracting"_i18n, file.getName(), "menu/mods/to"_i18n));
+    if (file.getGame().getTid() == "01001F5010DFA000")
+        extract_text->setText(fmt::format("{} {} {} sdmc:/atmosphere/contents/01001F5010DFA000/",
+            "menu/title/extracting"_i18n, file.getName(), "menu/mods/to"_i18n));
+    else
+        extract_text->setText(fmt::format("{} {} {} sdmc:/atmosphere/contents/01007EF00011E000/romfs/Pack/",
+            "menu/title/extracting"_i18n, file.getName(), "menu/mods/to"_i18n));
 #else
     if (file.getGame().getTid() != "01006A800016E000")
         extract_text->setText(fmt::format("{} {} {} {}", "menu/title/extracting"_i18n, file.getName(), "menu/mods/to"_i18n, fmt::format("sdmc:/{}/{}/{}/contents/{}/romfs", utils::getModInstallPath(), std::regex_replace(this->file.getGame().getTitle(), badChars, "-"), std::regex_replace(this->file.getModName(), badChars, "-"), std::regex_replace(this->file.getGame().getTid(), badChars, "-")), this->file.getGame().getTid()));
@@ -124,7 +151,7 @@ void DownloadView::downloadFile() {
         std::unique_lock<std::mutex> lock(threadMutex);
     }
 #ifdef BOTW_BUILD
-    bool downloadOk = net::downloadFile(this->file.getUrl(), this->file.getPath(), readBotwGithubToken());
+    bool downloadOk = net::downloadFile(this->file.getUrl(), this->file.getPath(), readBotwGithubToken(this->file.getGame().getTid()));
 #else
     bool downloadOk = net::downloadFile(this->file.getUrl(), this->file.getPath());
 #endif
@@ -138,6 +165,7 @@ void DownloadView::downloadFile() {
     }
 
     if (!downloadOk) {
+        utils::debugLog("DownloadView: download failed for " + this->file.getUrl());
         this->installSuccess = false;
         this->downloadFinished = true;
         this->extractFinished = true;
@@ -149,7 +177,10 @@ void DownloadView::downloadFile() {
     ProgressEvent::instance().reset();
 
 #ifdef BOTW_BUILD
-    {
+    if (this->file.getGame().getTid() == "01001F5010DFA000") {
+        this->installSuccess = extract::extractEntry(this->file.getPath(), "", "01001F5010DFA000");
+        utils::debugLog(fmt::format("DownloadView: Arceus install result={}", this->installSuccess ? "ok" : "FAILED"));
+    } else {
         // Create each directory level explicitly — fs::create_directories is unreliable on libnx
         mkdir("sdmc:/atmosphere", 0777);
         mkdir("sdmc:/atmosphere/contents", 0777);

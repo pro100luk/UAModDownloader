@@ -1,7 +1,11 @@
+#include <set>
 #include "utils/utils.hpp"
 
 #include <switch.h>
 #include <nlohmann/json.hpp>
+#include <mutex>
+#include <cstdio>
+#include <sys/stat.h>
 #include <sstream>
 #include <iomanip>
 #include <regex>
@@ -12,6 +16,21 @@
 using namespace simpleIniParser;
 
 namespace utils {
+
+    void debugLog(const std::string& msg) {
+        static std::mutex m;
+        std::lock_guard<std::mutex> lock(m);
+        mkdir("sdmc:/config", 0777);
+        mkdir("sdmc:/config/BOTWModDownloader", 0777);
+        FILE* f = fopen("sdmc:/config/BOTWModDownloader/debug.log", "a");
+        if (!f) return;
+        time_t t = time(nullptr);
+        char ts[32] = "";
+        strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", localtime(&t));
+        fprintf(f, "[%s] %s\n", ts, msg.c_str());
+        fclose(f);
+        brls::Logger::info("{}", msg);
+    }
 
     Result nacpGetLanguageEntrySpecialLanguage(NacpStruct* nacp, NacpLanguageEntry** langentry, const SetLanguage LanguageChoosen) {
         Result rc=0;
@@ -68,6 +87,8 @@ namespace utils {
         for (auto i = 0; i < recordCount; ++i) {
             tid = records[i].application_id;
             rc = nsGetApplicationControlData(NsApplicationControlSource_Storage, tid, &controlData, sizeof(controlData), &controlSize);
+            if (R_FAILED(rc)) // e.g. cartridge not inserted / archived title: fall back to the system cache
+                rc = nsGetApplicationControlData(NsApplicationControlSource_CacheOnly, tid, &controlData, sizeof(controlData), &controlSize);
             if (R_FAILED(rc)) {
                 continue; // Ou break je sais pas trop
             }
@@ -100,6 +121,23 @@ namespace utils {
         return games;
     }
 
+    std::set<std::string> getInstalledTitleIds() {
+        std::set<std::string> ids;
+        constexpr s32 kChunk = 1024;
+        std::vector<NsApplicationRecord> records(kChunk);
+        s32 offset = 0;
+        while (true) {
+            s32 count = 0;
+            if (R_FAILED(nsListApplicationRecord(records.data(), kChunk, offset, &count)) || count <= 0)
+                break;
+            for (s32 i = 0; i < count; ++i)
+                ids.insert(formatApplicationId(records[i].application_id));
+            if (count < kChunk) break;
+            offset += count;
+        }
+        return ids;
+    }
+
     uint8_t* getIconFromTitleId(const std::string& titleId) {
         if(titleId.empty()) return nullptr;
 
@@ -111,7 +149,10 @@ namespace utils {
         std::istringstream buffer(titleId);
         buffer >> std::hex >> tid;
 
-        if (R_FAILED(nsGetApplicationControlData(NsApplicationControlSource_Storage, tid, &controlData, sizeof(controlData), &controlSize))){ return nullptr; }
+        if (R_FAILED(nsGetApplicationControlData(NsApplicationControlSource_Storage, tid, &controlData, sizeof(controlData), &controlSize)) &&
+            R_FAILED(nsGetApplicationControlData(NsApplicationControlSource_CacheOnly, tid, &controlData, sizeof(controlData), &controlSize))) {
+            return nullptr;
+        }
 
         icon = new uint8_t[0x20000];
         memcpy(icon, controlData.icon, 0x20000);

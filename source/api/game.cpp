@@ -3,6 +3,8 @@
 #include "utils/config.hpp"
 #include <curl/curl.h>
 
+#include <algorithm>
+#include <cctype>
 #include <regex>
 
 // Define the URL to your JSON database
@@ -40,36 +42,42 @@ Game::Game(const std::string& m_title, const std::string& m_tid) {
     // --- STEP 2: Check if this TitleID exists in the Custom DB ---
     // NEW LOGIC: The API returns a direct Array, so we check .is_array() on the root
     if (dbLoaded && customDb.is_array()) {
-        try {
-            bool found = false;
-            
-            // Iterate directly over the root array
-            for (const auto& modEntry : customDb) {
-                // CHANGED: "id" is now "title_id"
-                if (modEntry.contains("title_id") && modEntry["title_id"].get<std::string>() == tid) {
-                    
-                    if (modEntry.contains("name")) {
-                        title = modEntry["name"].get<std::string>();
-                    }
+        // Normalize IDs: trim whitespace and uppercase, so "01008c0016544000 " matches "01008C0016544000"
+        auto normalizeTid = [](std::string s) {
+            const auto first = s.find_first_not_of(" \t\r\n");
+            const auto last = s.find_last_not_of(" \t\r\n");
+            s = (first == std::string::npos) ? "" : s.substr(first, last - first + 1);
+            std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return std::toupper(c); });
+            return s;
+        };
+        const std::string wantedTid = normalizeTid(tid);
 
-                    if (modEntry.contains("image_url")) {
-                        bannerURL = modEntry["image_url"].get<std::string>();
-                    }
+        // Iterate directly over the root array; a malformed entry is skipped, not fatal for the whole lookup
+        for (const auto& modEntry : customDb) {
+            try {
+                if (!modEntry.is_object() || !modEntry.contains("title_id") || !modEntry["title_id"].is_string())
+                    continue;
+                if (normalizeTid(modEntry["title_id"].get<std::string>()) != wantedTid)
+                    continue;
 
-                    gamebananaID = 1; 
-                    categories.push_back(Category("Українізатори", 1, 0));
-
-                    brls::Logger::info("Знайдено українізатори для: {} ({})", title, tid);
-                    found = true;
-                    break; 
+                if (modEntry.contains("name") && modEntry["name"].is_string()) {
+                    title = modEntry["name"].get<std::string>();
                 }
-            }
 
-            if (found) return; // Exit and don't call GameBanana
-            
-        } catch (const std::exception& e) {
-            brls::Logger::error("Error parsing custom DB entry for {}: {}", tid, e.what());
+                if (modEntry.contains("image_url") && modEntry["image_url"].is_string()) {
+                    bannerURL = modEntry["image_url"].get<std::string>();
+                }
+
+                gamebananaID = 1;
+                categories.push_back(Category("Українізатори", 1, 0));
+
+                brls::Logger::info("Знайдено українізатори для: {} ({})", title, tid);
+                return; // Exit and don't call GameBanana
+            } catch (const std::exception& e) {
+                brls::Logger::error("Error parsing custom DB entry for {}: {}", tid, e.what());
+            }
         }
+        brls::Logger::warning("TID {} not found in custom DB ({} entries)", tid, customDb.size());
     }
     
     // --- STEP 3: Fallback (GameBanana) ---

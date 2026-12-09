@@ -26,7 +26,7 @@
         "smash_bros": "Super Smash Bros. Ultimate use ARCropolis mod manager. UAModDownloader support it, don't use SimpleModManager to install the mod",
         "request_error": "An error occurred while requesting the mod list. Please check your internet connection and try again. If the problem persists change in settings the strict search option.",
         "install_success": "Мод успішно встановлено!",
-        "install_error": "Помилка! Не вдалося втсановити мод."
+        "install_error": "Помилка! Не вдалося встановити мод."
     },
     
     "worker": {

@@ -1,5 +1,7 @@
 #include "api/extract.hpp"
 #include "utils/progress_event.hpp"
+#include "utils/utils.hpp"
+#include <fmt/format.h>
 #include <archive.h>
 #include <archive_entry.h>
 #include <filesystem>
@@ -53,6 +55,7 @@ namespace extract {
 
     bool extractEntry(const std::string& archiveFile, const std::string& outputDir, const std::string& tid) {
         brls::Logger::info("extract: starting for TID: {}", tid);
+        utils::debugLog(fmt::format("extract: starting archive={} tid={}", archiveFile, tid));
 
         std::string baseDir = "sdmc:/config/UAModDownloader";
         std::string tempDir = baseDir + "/temp_" + tid;
@@ -81,6 +84,7 @@ namespace extract {
 
             if (archive_read_open_filename(a, archiveFile.c_str(), 10240) != ARCHIVE_OK) {
                 brls::Logger::error("extract: failed to open archive: {}", archive_error_string(a));
+                utils::debugLog(std::string("extract: failed to open archive: ") + archive_error_string(a));
                 archive_read_free(a);
                 return false;
             }
@@ -138,10 +142,15 @@ namespace extract {
                     fs::rename(item.path(), dest, ec);
                     if (ec) {
                         brls::Logger::error("extract: rename failed for {}: {}", itemName, ec.message());
+                        utils::debugLog(fmt::format("extract: rename failed for {} -> {}: {}", item.path().string(), dest.string(), ec.message()));
                     }
                 }
             } else {
                 brls::Logger::error("extract: modRoot not found in tempDir");
+                utils::debugLog("extract: modRoot not found in archive (no romfs/exefs folder?) tid=" + tid);
+                for (const auto& e : fs::recursive_directory_iterator(tempDir, ec))
+                    utils::debugLog("extract: archive content: " + e.path().string());
+                return false;
             }
 
             // --- CLEANUP ---
@@ -160,6 +169,7 @@ namespace extract {
 
         } catch (const std::exception& e) {
             brls::Logger::error("extract: exception: {}", e.what());
+            utils::debugLog(std::string("extract: exception: ") + e.what());
             return false;
         } catch (...) {
             brls::Logger::error("extract: unknown exception");

@@ -1,5 +1,8 @@
 #include "api/net.hpp"
 #include "utils/progress_event.hpp"
+#include "utils/utils.hpp"
+#include <regex>
+#include <fmt/format.h>
 
 #include <curl/curl.h>
 #include <borealis.hpp>
@@ -316,11 +319,73 @@ namespace net {
         return 0;
     }
 
+    // For private repos a github.com/<o>/<r>/releases/download/<tag>/<name> URL does not accept API tokens.
+    // Resolve it through the REST API to the asset URL (downloaded with Accept: application/octet-stream).
+    static std::string resolveGithubReleaseAsset(const std::string& url, const std::string& token) {
+        static const std::regex re("^https://github\\.com/([^/]+)/([^/]+)/releases/download/([^/]+)/([^/?]+)$");
+        std::smatch m;
+        if (!std::regex_match(url, m, re)) return "";
+
+        std::string apiUrl = fmt::format("https://api.github.com/repos/{}/{}/releases/tags/{}", m[1].str(), m[2].str(), m[3].str());
+        utils::debugLog("GitHub: resolving release asset via " + apiUrl);
+
+        auto curl = curl_easy_init();
+        if (!curl) return "";
+        std::string body;
+        struct curl_slist* headers = nullptr;
+        headers = curl_slist_append(headers, ("Authorization: token " + token).c_str());
+        headers = curl_slist_append(headers, "Accept: application/vnd.github+json");
+        headers = curl_slist_append(headers, "User-Agent: UAModDownloader");
+        curl_easy_setopt(curl, CURLOPT_URL, apiUrl.c_str());
+        curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+        curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
+        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
+        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, WriteCallback);
+        curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
+        auto res = curl_easy_perform(curl);
+        long code = 0;
+        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
+        curl_slist_free_all(headers);
+        curl_easy_cleanup(curl);
+
+        if (res != CURLE_OK || code != 200) {
+            utils::debugLog(fmt::format("GitHub: release lookup failed: curl={} http={} body={}",
+                curl_easy_strerror(res), code, body.substr(0, 300)));
+            return "";
+        }
+
+        try {
+            auto j = nlohmann::json::parse(body);
+            for (const auto& a : j["assets"]) {
+                if (a.value("name", "") == m[4].str() && a.contains("url")) {
+                    std::string assetUrl = a["url"].get<std::string>();
+                    utils::debugLog("GitHub: asset found: " + assetUrl);
+                    return assetUrl;
+                }
+            }
+            utils::debugLog("GitHub: asset '" + m[4].str() + "' not found in release");
+        } catch (const std::exception& e) {
+            utils::debugLog(std::string("GitHub: failed to parse release JSON: ") + e.what());
+        }
+        return "";
+    }
+
     bool downloadFile(const std::string& url, const std::string& path, const std::string& token) {
         brls::Logger::debug("Downloading file: {}, in the location : {}", url, path);
+        utils::debugLog(fmt::format("downloadFile: url={} path={} token={}", url, path, token.empty() ? "no" : "yes"));
 
         // --- Step 1: Check if it's a Google Drive URL ---
         std::string finalUrl = url;
+        bool githubAsset = false;
+
+        if (!token.empty()) {
+            std::string assetUrl = resolveGithubReleaseAsset(url, token);
+            if (!assetUrl.empty()) {
+                finalUrl = assetUrl;
+                githubAsset = true;
+            }
+        }
 
         if (url.find("drive.google.com") != std::string::npos ||
             url.find("drive.usercontent.google.com") != std::string::npos) {
@@ -353,8 +418,11 @@ namespace net {
         if (!token.empty()) {
             std::string authHeader = "Authorization: token " + token;
             headers = curl_slist_append(headers, authHeader.c_str());
-            curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+            if (githubAsset)
+                headers = curl_slist_append(headers, "Accept: application/octet-stream");
         }
+        headers = curl_slist_append(headers, "User-Agent: UAModDownloader");
+        curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
 
         // Large receive buffer — reduces callback frequency from ~40k calls to ~600 for a 630MB file
         curl_easy_setopt(curl, CURLOPT_BUFFERSIZE, 524288L); // 512 KB
@@ -380,11 +448,23 @@ namespace net {
         auto res = curl_easy_perform(curl);
         writer.finish(); // flush remaining chunks and join writer thread
         fclose(fp);
+        long httpCode = 0;
+        curl_off_t downloaded = 0;
+        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
+        curl_easy_getinfo(curl, CURLINFO_SIZE_DOWNLOAD_T, &downloaded);
         if (headers) curl_slist_free_all(headers);
         curl_easy_cleanup(curl);
 
+        utils::debugLog(fmt::format("downloadFile: curl={} http={} bytes={}", curl_easy_strerror(res), httpCode, (long long)downloaded));
+
         if (res != CURLE_OK) {
             brls::Logger::error("downloadFile: curl error: {}", curl_easy_strerror(res));
+            std::filesystem::remove(path);
+            return false;
+        }
+        if (httpCode >= 400) {
+            // The body would be an error page, not the archive
+            utils::debugLog(fmt::format("downloadFile: HTTP {} - download rejected (private repo without a valid token?)", httpCode));
             std::filesystem::remove(path);
             return false;
         }

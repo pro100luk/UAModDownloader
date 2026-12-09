@@ -13,9 +13,22 @@ add_defines(
 
 add_rules("mode.debug", "mode.release")
 
+-- Host CPATH/LIBRARY_PATH (e.g. Homebrew's /opt/homebrew/include) are honored by the
+-- devkitA64 gcc and are searched before package -isystem dirs, so a host fmt shadows the
+-- packaged one and breaks linking. Drop them for the cross build.
+rule("clear_host_paths")
+    on_config(function (target)
+        os.setenv("CPATH", nil)
+        os.setenv("C_INCLUDE_PATH", nil)
+        os.setenv("CPLUS_INCLUDE_PATH", nil)
+        os.setenv("LIBRARY_PATH", nil)
+    end)
+rule_end()
+add_rules("clear_host_paths")
+
 add_requires("borealis", {repo = "switch-repo"}, "deko3d", "libcurl", "libarchive", "bzip2", "zlib", "liblzma", "lz4", "libexpat", "libzstd", "nlohmann_json")
 
-local app_version = "1.6.0"
+local app_version = "1.7.0"
 
 target("UAModDownloader")
     set_kind("binary")

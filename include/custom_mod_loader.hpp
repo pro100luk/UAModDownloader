@@ -5,6 +5,9 @@
 #include <vector>
 #include <fstream>
 #include <map>
+#include <algorithm>
+#include <cctype>
+#include <stdexcept>
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
 #include <borealis.hpp>
@@ -85,30 +88,38 @@ public:
         }
         
         // Parse JSON
+        nlohmann::json jsonObj;
         try {
-            nlohmann::json jsonObj = nlohmann::json::parse(jsonData);
-            
-            // Ваш API повертає масив прямо в корені, а не в полі "mods"
-            if (jsonObj.is_array()) {
-                for (const auto& item : jsonObj) {
-                    ModInfo mod;
-                    
-                    // title_id правильний
-                    mod.id = item.value("title_id", "Unknown ID");
-                    
-                    // ЗМІНІТЬ ЦЕ: ключ у вашому JSON - просто "name"
-                    mod.name = item.value("name", "Unknown Game"); 
-
-                    // Додатково можна витягнути картинку, якщо потрібно
-                    mod.image_url = item.value("image_url", "");
-                    
-                    mods.push_back(mod);
-                }
-            }
+            jsonObj = nlohmann::json::parse(jsonData);
         } catch (const nlohmann::json::exception& e) {
-            
-            // Handle JSON parsing error
-            // Consider logging: e.what()
+            brls::Logger::error("CustomModLoader: JSON parse error: {}", e.what());
+            throw std::runtime_error(e.what());
+        }
+
+        // Ваш API повертає масив прямо в корені, а не в полі "mods"
+        if (jsonObj.is_array()) {
+            auto getStr = [](const nlohmann::json& j, const char* key, const std::string& fallback) {
+                return (j.contains(key) && j[key].is_string()) ? j[key].get<std::string>() : fallback;
+            };
+
+            for (const auto& item : jsonObj) {
+                if (!item.is_object()) continue;
+
+                // Normalize title_id to match the console format (trimmed, uppercase hex)
+                std::string tid = getStr(item, "title_id", "");
+                const auto first = tid.find_first_not_of(" \t\r\n");
+                const auto last = tid.find_last_not_of(" \t\r\n");
+                tid = (first == std::string::npos) ? "" : tid.substr(first, last - first + 1);
+                std::transform(tid.begin(), tid.end(), tid.begin(), [](unsigned char c) { return std::toupper(c); });
+                if (tid.empty()) continue;
+
+                ModInfo mod;
+                mod.id = tid;
+                mod.name = getStr(item, "name", "Unknown Game");
+                mod.image_url = getStr(item, "image_url", "");
+                mods.push_back(mod);
+            }
+            brls::Logger::info("CustomModLoader: parsed {} title(s)", mods.size());
         }
         
         return mods;
