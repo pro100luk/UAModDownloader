@@ -159,16 +159,6 @@ namespace utils {
         return icon;
     }
 
-    std::string removeHtmlTags(const std::string& input) {
-        //Replace <br> by \n
-        std::regex brRegex("<br>");
-        std::string output = std::regex_replace(input, brRegex, "\n");
-        std::regex nbspRegex("&nbsp;");
-        output = std::regex_replace(output, nbspRegex, " ");
-        std::regex tagsRegex("<.*?>");
-        return std::regex_replace(output, tagsRegex, "");
-    }
-
     bool ends_with(const std::string& str, const std::string& suffix) {
         if (suffix.length() > str.length()) {
             return false;

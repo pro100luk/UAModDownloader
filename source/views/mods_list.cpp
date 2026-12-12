@@ -27,16 +27,6 @@ ModCell* ModCell::create()
     return new ModCell();
 }
 
-CategorieCell::CategorieCell()
-{
-    this->inflateFromXMLRes("xml/cells/categorie_cell.xml");
-}
-
-CategorieCell* CategorieCell::create()
-{
-    return new CategorieCell();
-}
-
 brls::RecyclerCell* ModData::cellForRow(brls::RecyclerFrame* recycler, brls::IndexPath indexPath)
 {
     auto cell = (ModCell*)recycler->dequeueReusableCell("Cell");
@@ -79,56 +69,6 @@ ModListTab::ModListTab(Game& game, bool readOnly) {
 
     modData = std::make_unique<ModData>(game, readOnly);
     getAppletFrameItem()->title = fmt::format("{} {}", "menu/mods/mods_for"_i18n, game.getTitle());
-
-    this->registerAction("<", brls::ControllerButton::BUTTON_LB, [this](brls::View* view){
-        brls::Logger::debug("previous button pressed");
-        this->modData->getModList()->previousPage();
-        this->recycler->reloadData();
-        return true;
-    });
-
-    this->registerAction(">", brls::ControllerButton::BUTTON_RB, [this](brls::View* view){
-        brls::Logger::debug("Next button pressed");
-        this->modData->getModList()->nextPage();
-        this->recycler->reloadData();
-        return true;
-    });
-
-    this->registerAction("menu/mods/search"_i18n, brls::ControllerButton::BUTTON_Y, [this](brls::View* view) {
-        brls::Logger::debug("Search button pressed");
-        std::string search;
-        brls::Application::getImeManager()->openForText([&](std::string text){
-            search = text;
-        });
-        if(search.size() < 3) {
-            auto dialog = new brls::Dialog("menu/notify/string_to_short"_i18n);
-            dialog->addButton("hints/ok"_i18n, []() {});
-            dialog->open();
-            return true;
-        }
-        this->modData->getModList()->search(search);
-        this->recycler->reloadData();
-        return true;
-    });
-
-    this->registerAction("menu/mods/categories"_i18n, brls::ControllerButton::BUTTON_X, [this, game](brls::View* view) mutable {
-        brls::Logger::debug("Filters button pressed");
-        int selected = this->modData->getModList()->getCategory().getIndex();
-
-        std::vector<std::string> categoriesNames = {};
-        for (auto i : game.getCategories()) {
-            categoriesNames.push_back(i.getName());
-        }
-    
-        auto selector = new brls::Dropdown("menu/mods/categories"_i18n, categoriesNames, [this, &selected, game, categoriesNames](int _selected) mutable{
-            brls::Logger::debug("Selected categorie : {}", categoriesNames[_selected]);
-            this->modData->getModList()->setCategory(game.getCategories()[_selected]);
-            this->recycler->reloadData();
-            return true;
-        }, selected);
-        brls::Application::pushActivity(new brls::Activity(selector));
-        return true;
-    });
 
     recycler->estimatedRowHeight = 100;
     recycler->registerCell("Cell", []() { return ModCell::create();});

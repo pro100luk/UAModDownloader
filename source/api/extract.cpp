@@ -6,6 +6,9 @@
 #include <archive_entry.h>
 #include <filesystem>
 #include <cstdio>
+#include <ctime>
+#include <vector>
+#include <cctype>
 #include <switch.h>
 #include <borealis.hpp>
 #include <unistd.h>
@@ -26,17 +29,128 @@ namespace extract {
         }
     }
 
-    std::string findModRoot(const std::string& startPath) {
-        try {
-            if (!fs::exists(startPath)) return "";
-            for (const auto& entry : fs::recursive_directory_iterator(startPath)) {
-                if (entry.is_directory()) {
-                    std::string name = entry.path().filename().string();
-                    if (name == "romfs" || name == "exefs") return entry.path().parent_path().string();
-                }
+    // True if one of the folders in the relative path (not the file name) is called dirName
+    static bool isInside(const fs::path& relative, const std::string& dirName) {
+        for (const auto& part : relative.parent_path()) {
+            if (part == dirName) return true;
+        }
+        return false;
+    }
+
+    static std::string toUpper(std::string s) {
+        for (auto& c : s) c = std::toupper(static_cast<unsigned char>(c));
+        return s;
+    }
+
+    static bool isTitleId(const std::string& s) {
+        if (s.size() != 16) return false;
+        for (unsigned char c : s) if (!std::isxdigit(c)) return false;
+        return true;
+    }
+
+    struct ModRoot {
+        fs::path path;
+        std::string tid; // destination title ID under contents/
+    };
+
+    // Folders holding romfs/exefs. Folders named like a title ID are installed under that ID
+    // (an archive may carry several games). Otherwise one root is used, preferring the requested tid.
+    static std::vector<ModRoot> findModRoots(const fs::path& startPath, const std::string& tid) {
+        std::vector<ModRoot> roots;
+        fs::path first;
+        bool tidFound = false;
+        for (const auto& entry : fs::recursive_directory_iterator(startPath)) {
+            const std::string name = entry.path().filename().string();
+            if (!entry.is_directory() || (name != "romfs" && name != "exefs")) continue;
+            if (isInside(entry.path().lexically_relative(startPath), "exefs_patches")) continue;
+
+            const fs::path root = entry.path().parent_path();
+            const std::string rootName = root.filename().string();
+            bool known = false;
+            for (const auto& r : roots) if (r.path == root) known = true;
+            if (known) continue;
+
+            if (isTitleId(rootName)) {
+                roots.push_back({root, toUpper(rootName)});
+                if (toUpper(rootName) == toUpper(tid)) tidFound = true;
+            } else if (first.empty() || toUpper(rootName) == toUpper(tid)) {
+                first = root;
             }
-        } catch (...) { }
-        return "";
+        }
+        if (!first.empty() && !tidFound && roots.empty()) roots.push_back({first, tid});
+        return roots;
+    }
+
+    // Pairs every installable file with its destination, relative to sdmc:/atmosphere
+    std::vector<std::pair<fs::path, fs::path>> planInstall(const fs::path& tempDir, const std::string& tid) {
+        const auto modRoots = findModRoots(tempDir, tid);
+        std::vector<std::pair<fs::path, fs::path>> plan;
+
+        for (const auto& entry : fs::recursive_directory_iterator(tempDir)) {
+            if (entry.is_directory()) continue;
+            const fs::path relative = entry.path().lexically_relative(tempDir);
+
+            // exefs_patches is shared by all games and lives outside contents/<tid>
+            if (isInside(relative, "exefs_patches") && !isInside(relative, "romfs")) {
+                fs::path dest;
+                bool found = false;
+                for (const auto& part : relative) {
+                    if (part == "exefs_patches") found = true;
+                    if (found) dest /= part;
+                }
+                plan.emplace_back(entry.path(), dest);
+                continue;
+            }
+
+            bool placed = false;
+            for (const auto& root : modRoots) {
+                const fs::path inRoot = entry.path().lexically_relative(root.path);
+                if (inRoot.empty() || inRoot.begin()->string() == "..") continue;
+                if (inRoot.begin()->string() == "atmosphere") continue;
+                plan.emplace_back(entry.path(), fs::path("contents") / root.tid / inRoot);
+                placed = true;
+                break;
+            }
+            if (placed) continue;
+
+            utils::debugLog("extract: not installed: " + relative.string());
+        }
+        return plan;
+    }
+
+    // Merges the planned files into destRoot one by one, so files from other mods stay in place.
+    // A file that would be overwritten is moved to backupRoot first.
+    bool installFiles(const std::vector<std::pair<fs::path, fs::path>>& plan, const fs::path& destRoot, const fs::path& backupRoot) {
+        std::error_code ec;
+
+        bool ok = true;
+        for (const auto& [src, relative] : plan) {
+            const fs::path dest = destRoot / relative;
+            const fs::path backup = backupRoot / relative;
+            bool backedUp = false;
+
+            fs::create_directories(dest.parent_path(), ec);
+
+            if (fs::exists(dest, ec)) {
+                fs::create_directories(backup.parent_path(), ec);
+                fs::rename(dest, backup, ec);
+                if (ec) {
+                    utils::debugLog(fmt::format("extract: backup failed, keeping existing {}: {}", dest.string(), ec.message()));
+                    ok = false;
+                    continue;
+                }
+                backedUp = true;
+                brls::Logger::info("extract: backed up {} to {}", dest.string(), backup.string());
+            }
+
+            fs::rename(src, dest, ec);
+            if (ec) {
+                utils::debugLog(fmt::format("extract: rename failed for {} -> {}: {}", src.string(), dest.string(), ec.message()));
+                ok = false;
+                if (backedUp) fs::rename(backup, dest, ec);
+            }
+        }
+        return ok;
     }
 
     int getFileCount(const std::string& archivePath) {
@@ -59,7 +173,7 @@ namespace extract {
 
         std::string baseDir = "sdmc:/config/UAModDownloader";
         std::string tempDir = baseDir + "/temp_" + tid;
-        std::string atmospherePath = "sdmc:/atmosphere/contents/" + tid;
+        std::string atmospherePath = "sdmc:/atmosphere";
         std::error_code ec;
 
         try {
@@ -106,7 +220,8 @@ namespace extract {
                         const void* buff;
                         size_t size;
                         la_int64_t offset;
-                        while (archive_read_data_block(a, &buff, &size, &offset) == ARCHIVE_OK)
+                        while (!ProgressEvent::instance().getInterupt() &&
+                               archive_read_data_block(a, &buff, &size, &offset) == ARCHIVE_OK)
                             fwrite(buff, 1, size, outFile);
                         fclose(outFile);
                     } else {
@@ -117,41 +232,33 @@ namespace extract {
             }
             archive_read_close(a);
             archive_read_free(a);
+
+            // Cancelled: the unpacked files are incomplete, so install nothing
+            if (ProgressEvent::instance().getInterupt()) {
+                brls::Logger::info("extract: cancelled, discarding unpacked files");
+                fs::remove_all(tempDir, ec);
+                fs::remove(archiveFile, ec);
+                return false;
+            }
             brls::Logger::info("extract: archive extraction complete");
 
             // --- INSTALL ---
-            std::string modRoot = findModRoot(tempDir);
-            brls::Logger::info("extract: modRoot: '{}'", modRoot);
+            // Collected up front: moving files while iterating over them is unsafe
+            const auto plan = planInstall(tempDir, tid);
 
-            if (!modRoot.empty()) {
-                fs::create_directories(atmospherePath, ec);
-                brls::Logger::info("extract: installing to: {}", atmospherePath);
-
-                for (const auto& item : fs::directory_iterator(modRoot, ec)) {
-                    std::string itemName = item.path().filename().string();
-                    fs::path dest = fs::path(atmospherePath) / itemName;
-                    brls::Logger::info("extract: moving {} -> {}", item.path().string(), dest.string());
-
-                    if (fs::exists(dest, ec)) {
-                        std::string old = dest.string() + ".old";
-                        fs::remove_all(old, ec);
-                        fs::rename(dest, old, ec);
-                        brls::Logger::info("extract: backed up existing {} to .old", itemName);
-                        fs::remove_all(old, ec);
-                    }
-                    fs::rename(item.path(), dest, ec);
-                    if (ec) {
-                        brls::Logger::error("extract: rename failed for {}: {}", itemName, ec.message());
-                        utils::debugLog(fmt::format("extract: rename failed for {} -> {}: {}", item.path().string(), dest.string(), ec.message()));
-                    }
-                }
-            } else {
-                brls::Logger::error("extract: modRoot not found in tempDir");
-                utils::debugLog("extract: modRoot not found in archive (no romfs/exefs folder?) tid=" + tid);
-                for (const auto& e : fs::recursive_directory_iterator(tempDir, ec))
-                    utils::debugLog("extract: archive content: " + e.path().string());
+            if (plan.empty()) {
+                brls::Logger::error("extract: nothing to install");
+                utils::debugLog("extract: no romfs/exefs/exefs_patches in archive, tid=" + tid);
                 return false;
             }
+
+            char stamp[32] = "";
+            time_t now = time(nullptr);
+            strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", localtime(&now));
+
+            brls::Logger::info("extract: installing {} file(s) to {}", plan.size(), atmospherePath);
+            if (!installFiles(plan, atmospherePath, fs::path(baseDir) / "backup" / tid / stamp))
+                return false;
 
             // --- CLEANUP ---
             if (fs::exists(archiveFile, ec)) fs::remove(archiveFile, ec);

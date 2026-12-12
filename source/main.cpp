@@ -6,7 +6,6 @@
 
 #include "views/game_list_tab.hpp"
 #include "views/installation_view.hpp"
-#include "views/settings_tab.hpp"
 #include "activity/main_activity.hpp"
 #include "utils/config.hpp" 
 
@@ -50,7 +49,6 @@ int main(int argc, char* argv[]) {
     //XML View
     brls::Application::registerXMLView("GameListTab", GameListTab::create);
     brls::Application::registerXMLView("InstallationTab", InstallationView::create);
-    brls::Application::registerXMLView("SettingsTab", SettingsTab::create);
 
     // Add custom values to the theme
     brls::Theme::getLightTheme().addColor("captioned_image/caption", nvgRGB(2, 176, 183));

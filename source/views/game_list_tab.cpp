@@ -54,19 +54,14 @@ void GameData::didSelectRowAt(brls::RecyclerFrame* recycler, brls::IndexPath ind
 {
     Game game(games[indexPath.row].first, games[indexPath.row].second);
 
-    if (game.getGamebananaID() == 1) {
-        brls::Logger::info("Opening Ukrainian translation list for: {}", game.getTitle());
-        recycler->present(new ModListTab(game));
-        return;
-    }
-
-    if (game.getGamebananaID() == 0) {
-        auto dialog = new brls::Dialog("menu/notify/no_games_gamebanana"_i18n);
-        dialog->addButton("hints/select"_i18n, []() {});
+    if (!game.hasTranslations()) {
+        auto dialog = new brls::Dialog("menu/notify/no_translations"_i18n);
+        dialog->addButton("hints/ok"_i18n, []() {});
         dialog->open();
         return;
     }
 
+    brls::Logger::info("Opening Ukrainian translation list for: {}", game.getTitle());
     recycler->present(new ModListTab(game));
 }
 

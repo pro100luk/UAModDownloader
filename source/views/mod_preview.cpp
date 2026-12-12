@@ -15,6 +15,8 @@
 
 using namespace brls::literals;
 
+static const std::string UNKNOWN_VERSION = "Невідомо";
+
 // ─────────────────────────────────────────────
 // FileBox
 // ─────────────────────────────────────────────
@@ -49,7 +51,7 @@ FileBox::FileBox(File& file) {
     }
 
     if (titleLabel) titleLabel->setText(versionInfo.empty() ? file.getName() : versionInfo);
-    if (gameVersionLabel) gameVersionLabel->setText(gameVer.empty() ? "" : fmt::format("Гра: v{}", gameVer));
+    if (gameVersionLabel) gameVersionLabel->setText(gameVer.empty() ? "" : fmt::format("Гра: {}{}", gameVer == UNKNOWN_VERSION ? "" : "v", gameVer));
     if (translationVersionLabel) translationVersionLabel->setText(transVer.empty() ? "" : fmt::format("Переклад: v{}", transVer));
     if (downloadButton) {
         downloadButton->setText("menu/mods/download"_i18n);
@@ -66,8 +68,11 @@ ModPreview::ModPreview(Mod& mod, std::vector<unsigned char>& bannerBuffer, bool 
 #ifdef BOTW_BUILD
     // Files already set in mod object from mod.cpp — skip API call
 #else
-    // Load custom Ukrainian translation details from API
-    if (this->mod.getID() == -1) {
+    std::string translationType = "Невідомо";
+    std::string voiceInfo = "Невідомо";
+
+    // Load translation details from API
+    {
         std::string detailUrl = fmt::format(
             "https://swuk.com.ua/wp-json/custom-api/v1/title-translations/author?titleId={}&authorId={}",
             this->mod.getGame().getTid(),
@@ -112,11 +117,22 @@ ModPreview::ModPreview(Mod& mod, std::vector<unsigned char>& bannerBuffer, bool 
                     auto detail = response[idx];
                     brls::Logger::debug("Processing detail object #{}", idx);
 
-                    std::string gameVer = detail.value("game_version", "1.0.0");
-                    std::string transVer = detail.value("translation_version", "1.0.0");
+                    std::string gameVer = detail.contains("game_version") && detail["game_version"].is_string()
+                        ? detail["game_version"].template get<std::string>() : UNKNOWN_VERSION;
+                    std::string transVer = detail.contains("translation_version") && detail["translation_version"].is_string()
+                        ? detail["translation_version"].template get<std::string>() : "1.0.0";
                     brls::Logger::info("Entry #{}: gameVer={}, transVer={}", idx, gameVer, transVer);
 
-                    if (idx == 0) this->mod.game_version = gameVer;
+                    if (idx == 0) {
+                        this->mod.game_version = gameVer;
+                        if (detail.contains("type") && detail["type"].is_string()) {
+                            std::string type = detail["type"].template get<std::string>();
+                            if (type == "manual") translationType = "Ручний";
+                            else if (type == "ai") translationType = "ШІ";
+                        }
+                        if (detail.contains("hasVoice") && detail["hasVoice"].is_boolean())
+                            voiceInfo = detail["hasVoice"].template get<bool>() ? "Так" : "Ні";
+                    }
 
                     if (detail.contains("download_url") && detail["download_url"].is_string()) {
                         std::string dUrl = detail["download_url"].template get<std::string>();
@@ -126,8 +142,7 @@ ModPreview::ModPreview(Mod& mod, std::vector<unsigned char>& bannerBuffer, bool 
                             std::string fileDesc = fmt::format("{}\n\nГра: {}\nПереклад: {}",
                                 this->mod.getName(), gameVer, transVer);
 
-                            File modFile(fileName, 0, dUrl, "", fileDesc, 0, "-1", this->mod.getGame());
-                            modFile.romfs = true;
+                            File modFile(fileName, 0, dUrl, fileDesc, this->mod.getGame());
                             modFile.setGameVersion(gameVer);
                             modFile.setTranslationVersion(transVer);
                             this->mod.files.push_back(modFile);
@@ -142,8 +157,23 @@ ModPreview::ModPreview(Mod& mod, std::vector<unsigned char>& bannerBuffer, bool 
         } catch (const std::exception& e) {
             brls::Logger::error("Exception in ModPreview constructor: {}", e.what());
         }
-    } else {
-        this->mod.loadMod();
+    }
+
+    // Insert "Переклад"/"Озвучення" after the "Джерело" line (or after the last
+    // preceding info line if the source is absent).
+    {
+        std::string extra = "\nПереклад: " + translationType + "\nОзвучення: " + voiceInfo;
+        std::string& desc = this->mod.description;
+        size_t pos = desc.size();
+        for (const char* key : {"\nДжерело: ", "\nКонтакт: ", "\nАвтор порту: ", "\nАвтор перекладу: "}) {
+            size_t k = desc.find(key);
+            if (k != std::string::npos) {
+                size_t eol = desc.find('\n', k + 1);
+                pos = (eol == std::string::npos) ? desc.size() : eol;
+                break;
+            }
+        }
+        desc.insert(pos, extra);
     }
 #endif
 
@@ -201,81 +231,52 @@ void ModPreview::loadButtons() {
 
             std::string gameTid = file.getGame().getTid();
 
-            if (this->mod.getID() == -1 || file.getGame().getGamebananaID() == 1) {
-
-                if (version::isGameInstalled(gameTid)) {
-                    std::string installedVer = version::getInstalledGameVersion(gameTid);
-                    std::string requiredVer = file.getGameVersion();
-
-                    brls::Logger::debug("Version check - Installed: '{}', Required: '{}'", installedVer, requiredVer);
-
-                    if (!installedVer.empty() && installedVer != "Unknown" && !requiredVer.empty()) {
-                        int versionMatch = version::compareVersions(installedVer, requiredVer);
-                        brls::Logger::debug("Version comparison result: {}", versionMatch);
-
-                        if (versionMatch != 0) {
-                            brls::sync([installedVer, requiredVer, file, this]() mutable {
-                                std::string warningMsg = fmt::format(
-                                    "Встановлена версія гри: {}\n"
-                                    "Необхідна версія: {}\n\n"
-                                    "Версії не співпадають. Мод може працювати неправильно.\n\n"
-                                    "Продовжити встановлення?",
-                                    installedVer, requiredVer);
-
-                                auto dialog = new brls::Dialog(warningMsg);
-                                dialog->addButton("Скасувати", []() {});
-                                dialog->addButton("Так", [file = std::move(file), this]() mutable {
-                                    file.loadFile();
-                                    if (file.getRomfs() || file.getFileID() == "-1") {
-                                        this->validateAndDownload(file);
-                                    } else {
-                                        auto d = new brls::Dialog("Мод не підтримується");
-                                        d->addButton("OK", []() {});
-                                        d->open();
-                                    }
-                                });
-                                dialog->open();
-                            });
-                            return true;
-                        }
-                    }
-
-                    file.loadFile();
-                    if (file.getRomfs() || file.getFileID() == "-1") {
-                        this->validateAndDownload(file);
-                    } else {
-                        auto d = new brls::Dialog("Мод не підтримується");
-                        d->addButton("OK", []() {});
-                        d->open();
-                    }
-
-                } else {
-                    brls::sync([gameTid]() {
-                        auto dialog = new brls::Dialog(fmt::format(
-                            "Гра не встановлена\n\nTitle ID: {}\n\n"
-                            "Будь ласка, встановіть гру перед встановленням моду.", gameTid));
-                        dialog->addButton("OK", []() {});
-                        dialog->open();
-                    });
-                }
-
-            } else {
-                // Original GameBanana logic
-                file.loadFile();
-                if (file.getRomfs() || file.getGame().getTid() == "01006A800016E000" || file.getFileID() == "-1") {
-                    brls::sync([this] {
-                        getAppletFrame()->setHeaderVisibility(brls::Visibility::VISIBLE);
-                    });
-                    ProgressEvent::instance().setInterupt(true);
-                    this->present(new DownloadView(file));
-                    this->stopThreadFlag = true;
-                } else {
-                    auto dialog = new brls::Dialog("Mod не підтримується");
+            if (!version::isGameInstalled(gameTid)) {
+                brls::sync([gameTid]() {
+                    auto dialog = new brls::Dialog(fmt::format(
+                        "Гра не встановлена\n\nTitle ID: {}\n\n"
+                        "Будь ласка, встановіть гру перед встановленням моду.", gameTid));
                     dialog->addButton("OK", []() {});
                     dialog->open();
-                }
+                });
+                return true;
             }
 
+            std::string installedVer = version::getInstalledGameVersion(gameTid);
+            std::string requiredVer = file.getGameVersion();
+
+            brls::Logger::debug("Version check - Installed: '{}', Required: '{}'", installedVer, requiredVer);
+
+            bool installedKnown = !installedVer.empty() && installedVer != "Unknown";
+            bool requiredKnown = !requiredVer.empty() && requiredVer != UNKNOWN_VERSION;
+
+            // An unknown required version can't be verified, so it always warns
+            if (!requiredKnown || (installedKnown && version::compareVersions(installedVer, requiredVer) != 0)) {
+                std::string reason = requiredKnown
+                    ? "Версії не співпадають."
+                    : "Не вдалося перевірити сумісність версій.";
+                std::string shownInstalled = installedKnown ? installedVer : UNKNOWN_VERSION;
+                std::string shownRequired = requiredKnown ? requiredVer : UNKNOWN_VERSION;
+
+                brls::sync([shownInstalled, shownRequired, reason, file, this]() mutable {
+                    std::string warningMsg = fmt::format(
+                        "Встановлена версія гри: {}\n"
+                        "Необхідна версія: {}\n\n"
+                        "{} Мод може працювати неправильно.\n\n"
+                        "Продовжити встановлення?",
+                        shownInstalled, shownRequired, reason);
+
+                    auto dialog = new brls::Dialog(warningMsg);
+                    dialog->addButton("Скасувати", []() {});
+                    dialog->addButton("Так", [file = std::move(file), this]() mutable {
+                        this->validateAndDownload(file);
+                    });
+                    dialog->open();
+                });
+                return true;
+            }
+
+            this->validateAndDownload(file);
             return true;
         }));
         files_box->addView(fileBox);

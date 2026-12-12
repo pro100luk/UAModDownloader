@@ -12,6 +12,11 @@
 #include <array>
 #include <cstring>
 
+#include <webp/decode.h>
+#define STB_IMAGE_WRITE_STATIC
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include <stb/stb_image_write.h>
+
 namespace net {
     std::chrono::_V2::steady_clock::time_point time_old;
     double dlold;
@@ -194,6 +199,35 @@ namespace net {
                "&export=download&confirm=t&uuid=" + uuid;
     }
 
+    // nanovg's stb_image has no WebP support, so decode WebP with libwebp and
+    // re-encode as PNG, which borealis can load.
+    static void pngWriteCallback(void* ctx, void* data, int size) {
+        auto* out = static_cast<std::vector<unsigned char>*>(ctx);
+        auto* bytes = static_cast<unsigned char*>(data);
+        out->insert(out->end(), bytes, bytes + size);
+    }
+
+    static void convertWebpToPng(std::vector<unsigned char>& buffer) {
+        if (buffer.size() < 12 || memcmp(buffer.data(), "RIFF", 4) != 0 || memcmp(buffer.data() + 8, "WEBP", 4) != 0)
+            return;
+
+        int width = 0, height = 0;
+        uint8_t* rgba = WebPDecodeRGBA(buffer.data(), buffer.size(), &width, &height);
+        if (!rgba) {
+            brls::Logger::error("Failed to decode WebP image");
+            return;
+        }
+
+        std::vector<unsigned char> png;
+        int ok = stbi_write_png_to_func(pngWriteCallback, &png, width, height, 4, rgba, width * 4);
+        WebPFree(rgba);
+
+        if (ok && !png.empty())
+            buffer = std::move(png);
+        else
+            brls::Logger::error("Failed to re-encode WebP image as PNG");
+    }
+
     void downloadImage(const std::string& url, std::vector<unsigned char>& buffer) {
         auto curl = curl_easy_init();
 
@@ -215,6 +249,8 @@ namespace net {
         if(res != CURLE_OK)
             brls::Logger::error(curl_easy_strerror(res));
         curl_easy_cleanup(curl);
+
+        convertWebpToPng(buffer);
     }
 
     // Ring-buffer async writer — pre-allocates POOL_SIZE slots of SLOT_SIZE bytes once,

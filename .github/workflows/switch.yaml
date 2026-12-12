@@ -56,12 +56,12 @@ jobs:
       - name: Configure xmake and install dependencies
         run: xmake f --yes -p cross -m ${{ matrix.mode }} -a aarch64 --toolchain=devkita64 -vD --root
 
-      - name: Build SimpleModDownloader
+      - name: Build UAModDownloader
         run: xmake -vD --root
 
       - uses: actions/upload-artifact@v4
         with:
-          name: SimpleModDownloader-${{ matrix.mode }}
-          path: build/cross/aarch64/${{ matrix.mode }}/SimpleModDownloader.nro
+          name: UAModDownloader-${{ matrix.mode }}
+          path: build/cross/aarch64/${{ matrix.mode }}/UAModDownloader.nro
       
       

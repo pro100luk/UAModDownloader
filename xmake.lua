@@ -26,9 +26,9 @@ rule("clear_host_paths")
 rule_end()
 add_rules("clear_host_paths")
 
-add_requires("borealis", {repo = "switch-repo"}, "deko3d", "libcurl", "libarchive", "bzip2", "zlib", "liblzma", "lz4", "libexpat", "libzstd", "nlohmann_json")
+add_requires("borealis", {repo = "switch-repo"}, "deko3d", "libcurl", "libarchive", "bzip2", "zlib", "liblzma", "lz4", "libexpat", "libzstd", "nlohmann_json", "libwebp", "stb")
 
-local app_version = "1.7.0"
+local app_version = "2.0.0"
 
 target("UAModDownloader")
     set_kind("binary")
@@ -56,7 +56,7 @@ target("UAModDownloader")
     add_files("source/**.cpp")
     add_files("source/utils/version_check.cpp")
     add_includedirs("include")
-    add_packages("borealis", "deko3d", "libcurl", "libarchive", "bzip2", "zlib", "liblzma", "lz4", "libexpat", "libzstd", "nlohmann_json")
+    add_packages("borealis", "deko3d", "libcurl", "libarchive", "bzip2", "zlib", "liblzma", "lz4", "libexpat", "libzstd", "nlohmann_json", "libwebp", "stb")
     add_cxflags("-UNDEBUG", {force = true})
 
 target("BOTWModDownloader")
@@ -86,4 +86,4 @@ target("BOTWModDownloader")
 
     add_files("source/**.cpp")
     add_includedirs("include")
-    add_packages("borealis", "deko3d", "libcurl", "libarchive", "bzip2", "zlib", "liblzma", "lz4", "libexpat", "libzstd", "nlohmann_json")
+    add_packages("borealis", "deko3d", "libcurl", "libarchive", "bzip2", "zlib", "liblzma", "lz4", "libexpat", "libzstd", "nlohmann_json", "libwebp", "stb")

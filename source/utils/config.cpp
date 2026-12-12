@@ -72,36 +72,10 @@ namespace cfg {
     void Config::parseConfig() {
         try {
             // REMOVED: app_language parsing
-            is_strict = config.contains("is_strict") ? config["is_strict"].get<bool>() : true;
             wireframe = config.contains("wireframe") ? config["wireframe"].get<bool>() : false;
         } catch (const std::exception& e) {
             brls::Logger::error("Error parsing config: {}", e.what());
-            is_strict = true;
             wireframe = false;
         }
-    }
-
-    // REMOVED: getAppLanguage() and setAppLanguage()
-
-    bool Config::getStrictSearch() {
-        return this->is_strict;
-    }
-    
-    void Config::setStringSearch(bool strict) {
-        this->is_strict = strict;
-    }
-
-    void Config::setWireframe(bool wireframeEnabled) {
-        this->wireframe = wireframeEnabled;
-    }
-
-    void Config::saveConfig() {
-        // REMOVED: language saving
-        this->config["is_strict"] = is_strict;
-        this->config["wireframe"] = wireframe;
-
-        std::ofstream file("sdmc:/config/UAModDownloader/settings.json");
-        file << this->config.dump(4);
-        file.close();
     }
 }

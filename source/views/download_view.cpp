@@ -92,12 +92,11 @@ DownloadView::DownloadView(File& file): file(file) {
         } else {
             fileSizeStr = fmt::format("{} B", fileSize);
         }
-        file_size_text->setText(fmt::format("Розмірір: {}", fileSizeStr));
+        file_size_text->setText(fmt::format("Розмір: {}", fileSizeStr));
     } else {
         file_size_text->setText("Розмір: Розраховується...");
     }
     
-    std::regex badChars("[:/|*]");
 #ifdef BOTW_BUILD
     if (file.getGame().getTid() == "01001F5010DFA000")
         extract_text->setText(fmt::format("{} {} {} sdmc:/atmosphere/contents/01001F5010DFA000/",
@@ -106,10 +105,9 @@ DownloadView::DownloadView(File& file): file(file) {
         extract_text->setText(fmt::format("{} {} {} sdmc:/atmosphere/contents/01007EF00011E000/romfs/Pack/",
             "menu/title/extracting"_i18n, file.getName(), "menu/mods/to"_i18n));
 #else
-    if (file.getGame().getTid() != "01006A800016E000")
-        extract_text->setText(fmt::format("{} {} {} {}", "menu/title/extracting"_i18n, file.getName(), "menu/mods/to"_i18n, fmt::format("sdmc:/{}/{}/{}/contents/{}/romfs", utils::getModInstallPath(), std::regex_replace(this->file.getGame().getTitle(), badChars, "-"), std::regex_replace(this->file.getModName(), badChars, "-"), std::regex_replace(this->file.getGame().getTid(), badChars, "-")), this->file.getGame().getTid()));
-    else
-        extract_text->setText(fmt::format("{} {} {} {}", "menu/title/extracting"_i18n, file.getName(), "menu/mods/to"_i18n, fmt::format("sdmc:/ultimate/mods/{}", file.getModName())));
+    // extract::extractEntry installs into contents/<tid>/ and/or exefs_patches/ under atmosphere
+    extract_text->setText(fmt::format("{} {} {} sdmc:/atmosphere/",
+        "menu/title/extracting"_i18n, file.getName(), "menu/mods/to"_i18n));
 #endif
 
     this->setActionAvailable(brls::ControllerButton::BUTTON_B, true);
@@ -175,6 +173,12 @@ void DownloadView::downloadFile() {
     this->downloadFinished = true;
 
     ProgressEvent::instance().reset();
+
+    // reset() clears the interrupt flag, so a cancel pressed just before it must be caught here
+    if (this->cancelRequested) {
+        std::remove(this->file.getPath().c_str());
+        return;
+    }
 
 #ifdef BOTW_BUILD
     if (this->file.getGame().getTid() == "01001F5010DFA000") {

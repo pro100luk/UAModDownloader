@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+
 class ProgressEvent
 {
 private:
@@ -10,7 +12,7 @@ private:
     double _total = 0;
     double _speed = 0;
     long _status_code = 0;
-    bool _interupt = false;
+    std::atomic<bool> _interupt{false}; // set by the UI thread, read by workers
 
 public:
     ProgressEvent(const ProgressEvent&) = delete;

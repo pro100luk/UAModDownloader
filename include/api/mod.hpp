@@ -8,20 +8,15 @@
 
 class File {
     public:
-        File(const std::string &name, const int &size, const std::string &url, const std::string &checkSum, const std::string& modName, const int& date, const std::string& fileID, const Game& game);
-        void loadFile();
+        File(const std::string &name, const int &size, const std::string &url, const std::string& modName, const Game& game);
         
         // Getters
         std::string getPath() { return path; }
         std::string getName() { return name; }
         std::string getUrl() { return url; }
-        std::string getCheckSum() { return checkSum; }
-        int getDate() { return date; }
         int getSize() { return size; }
         Game getGame() { return game; }
         std::string getModName() { return modName; }
-        bool getRomfs() { return romfs; }
-        std::string getFileID() { return fileID; }
         
         // Version getters and setters
         std::string getGameVersion() { return game_version; }
@@ -29,21 +24,12 @@ class File {
         void setGameVersion(const std::string& ver) { game_version = ver; }
         void setTranslationVersion(const std::string& ver) { translation_version = ver; }
 
-        // Keeping this public as per your custom mod requirements
-        bool romfs = false; 
-
-    private:
-        bool findRomfsRecursive(const nlohmann::json& obj);
-
         std::string name;
         int size;
         std::string url;
-        std::string checkSum;
-        int date;
         std::string path;
         const Game& game;
         std::string modName;
-        std::string fileID;
         
         // Version information for custom mods
         std::string game_version;
@@ -52,7 +38,7 @@ class File {
 
 class Mod {
     public:
-        Mod(const std::string &name, int ID, const std::vector<std::string>& imageUrls, const std::string &author, const Game& game);
+        Mod(const std::string &name, const std::vector<std::string>& imageUrls, const std::string &author, const Game& game);
 
         brls::Image* getImage(const int& index);
         std::vector<unsigned char> getImageBuffer(const int& index) { return imageBuffers[index]; }
@@ -64,14 +50,11 @@ class Mod {
         // Standard Getters
         const Game& getGame() const { return this->game; }
         std::string getName() { return name; }
-        int getID() { return ID; }
         std::string getDescription() { return description; }
         std::vector<File> getFiles() { return files; }
         std::vector<std::string> getImagesUrl() { return imageUrls; }
         std::string getAuthor() { return author; }
 
-        void loadMod();
-        
         // --- PUBLIC MEMBERS FOR CUSTOM MOD DATA ---
         // These need to be public so ModList can populate them and ModPreview can read them
         std::string description;           
@@ -83,7 +66,6 @@ class Mod {
         
     private:
         std::string name;
-        int ID = 0;
         std::string author;
         const Game& game;
 
@@ -99,20 +81,10 @@ class ModList {
     public:
         ModList(Game game);
         std::vector<Mod> getMods() { return mods; }
-
-        void nextPage();
-        void previousPage();
-        void search(const std::string& search);
-        void setCategory(const Category& category);
-
-        Category getCategory() {return currentCategory;}
         
     private:
-        void updatePage();
+        void load();
         
         std::vector<Mod> mods;
-        int currentPage = 1;
-        std::string currentSearch = "";
         Game game;
-        Category currentCategory;
 };
